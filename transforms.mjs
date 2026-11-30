@@ -35,6 +35,22 @@ export const ROT = {
   x90: [1, 0, 0, 0, 0, -1, 0, 1, 0],   // y->z, z->-y : UD axis becomes FB axis
   z90: [0, -1, 0, 1, 0, 0, 0, 0, 1],  // x->y, y->-x : UD axis becomes RL axis
 };
+
+/** All 24 proper rotation matrices (signed permutation matrices of determinant +1), in a fixed
+ *  order with the identity first. Each one re-expresses the cube with a different face as U, and
+ *  the two-phase search finds different solutions in different frames. */
+export const ROTATIONS = (() => {
+  const det = (M) => M[0] * (M[4] * M[8] - M[5] * M[7]) - M[1] * (M[3] * M[8] - M[5] * M[6]) + M[2] * (M[3] * M[7] - M[4] * M[6]);
+  const out = [];
+  for (const p of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+    for (let s = 0; s < 8; s++) {
+      const M = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+      for (let r = 0; r < 3; r++) M[r * 3 + p[r]] = (s >> r) & 1 ? -1 : 1;
+      if (det(M) === 1) out.push(M);
+    }
+  }
+  return out;
+})();
 const applyM = (M, v) => [
   M[0] * v[0] + M[1] * v[1] + M[2] * v[2],
   M[3] * v[0] + M[4] * v[1] + M[5] * v[2],

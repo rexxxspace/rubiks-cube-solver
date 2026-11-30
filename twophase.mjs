@@ -290,6 +290,26 @@ export function initTables() {
     const c = ((i / 2 / N_SLICE2) | 0);
     return (T.URtoDF[c * 18 + m] * N_SLICE2 + T.FRtoBR[slice * 18 + m]) * 2 + PARITY_MOVE[parity][m];
   });
+  { // (flip x twist): exact distance to flip = twist = 0 with the slice ignored — a third phase-1 bound.
+    const N = N_FLIP * N_TWIST;
+    const tab = new Uint8Array(N).fill(255);
+    tab[0] = 0;
+    let done = 1;
+    for (let depth = 0; done < N; depth++) {
+      for (let fl = 0; fl < N_FLIP; fl++) {
+        const fS = fl * 18, base = fl * N_TWIST;
+        for (let tw = 0; tw < N_TWIST; tw++) {
+          if (tab[base + tw] !== depth) continue;
+          const tS = tw * 18;
+          for (let m = 0; m < 18; m++) {
+            const j = T.flip[fS + m] * N_TWIST + T.twist[tS + m];
+            if (tab[j] === 255) { tab[j] = depth + 1; done++; }
+          }
+        }
+      }
+    }
+    T.flipTwist = tab;
+  }
   T.ready = true;
 }
 
@@ -318,7 +338,7 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false } 
   let spent = 0;
   let stop = false;
 
-  const dist1 = (flip, twist, slice) => Math.max(T.sliceFlip[N_SLICE1 * flip + slice], T.sliceTwist[N_SLICE1 * twist + slice]);
+  const dist1 = (flip, twist, slice) => Math.max(T.sliceFlip[N_SLICE1 * flip + slice], T.sliceTwist[N_SLICE1 * twist + slice], T.flipTwist[flip * N_TWIST + twist]);
   const dist2 = (urtodf, urftodlf, frtobr, parity) =>
     Math.max(T.sliceURtoDFParity[(N_SLICE2 * urtodf + frtobr) * 2 + parity], T.sliceURFtoDLFParity[(N_SLICE2 * urftodlf + frtobr) * 2 + parity]);
 
