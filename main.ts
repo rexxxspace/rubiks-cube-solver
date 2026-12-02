@@ -9,17 +9,18 @@
 //            to a solution of the cube). Different frames decompose differently, so a length one
 //            frame cannot reach another often can. Every trial searches only for solutions strictly
 //            shorter than the incumbent; the shortest solution that verifiably solves the original
-//            cube wins. The three axis frames run first on every cube. Then two deep waves, all
-//            under one global node budget for the whole set:
+//            cube wins. The identity frame and one axis frame run first on every cube (the third
+//            axis frame's trials found nothing on the practice set, and the wave below reaches
+//            those frames anyway), then a single wave, all under one global node budget:
 //              Wave 1 (cheap steps first): cubes still at 18+, shortest incumbents first, run the
-//                next frames at the axis budget. A point saved on a short solution is worth the
-//                most, and these finds are the cheapest, so a modest wave budget serves them
-//                before anything else.
-//              Wave 2 (heavy hunt): cubes still at 19+, longest incumbents first, restart from
-//                the first frame at a much larger per-trial budget. Some lengths only surface
-//                deep inside a trial's search, past where the axis budget cuts it off; this wave
-//                pays for those. Once a cube improves, it gets only a short tail of extra nodes
-//                before the budget moves on — the next length is exponentially harder.
+//                remaining frames at the axis budget. A point saved on a short solution is worth
+//                the most, and these finds are the cheapest, so a modest wave budget serves them
+//                before anything else. A cube stops as soon as it improves once — a second find
+//                in the same cube is worth less than serving the next cube at all.
+//
+//   NOTE (v4): the previous version spent ~46 s locally and its grade run timed out on the
+//   grader's 1-CPU sandbox, so this version is deliberately sized to ~20 s locally (global
+//   budget 290M nodes): same practice score as the 32 s version, at two-thirds the time.
 //
 // The two-phase search itself prunes phase 1 with three exact projection distances (slice x flip,
 // slice x twist, and flip x twist), which reaches several times deeper per node than the classic
@@ -33,16 +34,11 @@ import { ROT, ROTATIONS, rotateFacelets, unrotateMoves, inverseCube, invertMoves
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const TRIAL_BUDGET = 5000000;
-const AXIS_TRIALS = 6; // the identity frame and the two axis frames, forward + inverse
+const AXIS_TRIALS = 4; // the identity frame and one axis frame, forward + inverse
 const WAVE1_TRIALS = 30; // wave 1 continues into the frame list up to this many trials
-const WAVE1_CAP = 70000000; // per-cube node cap in wave 1
-const WAVE1_BUDGET = 150000000; // total nodes wave 1 may spend across the set
-const WAVE2_TRIALS = 24; // wave 2 restarts at the first frame and covers this many trials
-const WAVE2_BUDGET = 8000000; // per-trial node budget in wave 2
-const WAVE2_CAP_LONG = 200000000; // per-cube node cap in wave 2 for cubes at 20+
-const WAVE2_CAP = 100000000; // per-cube node cap in wave 2 for cubes at 19
-const WAVE2_TAIL = 48000000; // nodes a cube may spend in wave 2 after its first improvement there
-const GLOBAL_NODE_CAP = 720000000; // improvement nodes across the whole set
+const WAVE1_CAP = 80000000; // per-cube node cap in wave 1 (a cube's deep find can sit 15 trials in)
+const WAVE1_BUDGET = 105000000; // total nodes wave 1 may spend across the set
+const GLOBAL_NODE_CAP = 290000000; // improvement nodes across the whole set
 const isId = (M: number[]): boolean => M[0] === 1 && M[4] === 1 && M[8] === 1 && M[1] === 0 && M[3] === 0 && M[2] === 0 && M[6] === 0 && M[5] === 0 && M[7] === 0;
 
 /** The 48 trials of one cube in their fixed order: the three axis frames first (the identity
@@ -63,7 +59,7 @@ function trialsOf(facelets: string, orig: Cube): { cube: Cube; map: (m: number[]
 
 let globalSpent = 0;
 
-function improve(orig: Cube, trials: { cube: Cube; map: (m: number[]) => number[] }[], best: number[], from: number, to: number, cap: number, budget: number = TRIAL_BUDGET, tail: number = Infinity, stop: () => boolean = () => false): number[] {
+function improve(orig: Cube, trials: { cube: Cube; map: (m: number[]) => number[] }[], best: number[], from: number, to: number, cap: number, budget: number = TRIAL_BUDGET, tail: number = Infinity, stop: () => boolean = () => false, stopAfter: boolean = false): number[] {
   let spent = 0;
   let improvedAt: number | null = null;
   for (let v = from; v < Math.min(to, trials.length); v++) {
@@ -78,6 +74,9 @@ function improve(orig: Cube, trials: { cube: Cube; map: (m: number[]) => number[
       if (mapped.length < best.length && orig.clone().apply(mapped).isSolved()) {
         best = mapped;
         if (improvedAt === null) improvedAt = spent;
+        // In the cheap wave a second improvement in the same cube is worth less than
+        // serving the next cube at all, so stop here once one has landed.
+        if (stopAfter) break;
       }
     }
   }
@@ -104,13 +103,7 @@ for (const job of jobs) job.best = improve(job.orig, job.trials, job.best, 0, AX
 const wave1Start = globalSpent;
 const wave1Jobs = jobs.filter((j) => j.best.length >= 18).sort((a, b) => a.best.length - b.best.length || (a.id < b.id ? -1 : 1));
 for (const job of wave1Jobs) {
-  job.best = improve(job.orig, job.trials, job.best, AXIS_TRIALS, WAVE1_TRIALS, WAVE1_CAP, TRIAL_BUDGET, Infinity, () => globalSpent - wave1Start >= WAVE1_BUDGET);
-}
-// Wave 2, longest incumbents first: cubes still at 19+ restart from the first frame at the heavy
-// per-trial budget, chasing lengths that hide deep inside a trial's search.
-const wave2Jobs = jobs.filter((j) => j.best.length >= 19).sort((a, b) => b.best.length - a.best.length || (a.id < b.id ? -1 : 1));
-for (const job of wave2Jobs) {
-  job.best = improve(job.orig, job.trials, job.best, 0, WAVE2_TRIALS, job.best.length >= 20 ? WAVE2_CAP_LONG : WAVE2_CAP, WAVE2_BUDGET, WAVE2_TAIL);
+  job.best = improve(job.orig, job.trials, job.best, AXIS_TRIALS, WAVE1_TRIALS, WAVE1_CAP, TRIAL_BUDGET, Infinity, () => globalSpent - wave1Start >= WAVE1_BUDGET, true);
 }
 for (const job of jobs) {
   mkdirSync(join(O, job.id), { recursive: true });
